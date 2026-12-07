@@ -4,17 +4,34 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
-from art import tprint  # type: ignore
+from art import DEFAULT_FONT, FONT_NAMES, tprint  # type: ignore
 from rich import print
 
 DEFAULT_LUCKY_FILE = Path(".lucky")
 VERSION = "0.2.0"
+RANDOM_FONTS = ["random", "rnd-small", "rnd-medium", "rnd-large", "rnd-xlarge"]
 
 
 def version_callback(value: bool):
     """Print the version number and exit."""
     if value:
         print(f"lucky {VERSION}")
+        raise typer.Exit()
+
+
+def validate_font(font: str) -> str:
+    """Reject unknown fonts, which art would otherwise render as garbage."""
+    if font not in FONT_NAMES and font not in RANDOM_FONTS:
+        raise typer.BadParameter(
+            f"unknown font '{font}', use --list-fonts to see the available fonts"
+        )
+    return font
+
+
+def list_fonts(value: bool):
+    """Print the available ASCII art fonts and exit."""
+    if value:
+        print("\n".join([*RANDOM_FONTS, *FONT_NAMES]))
         raise typer.Exit()
 
 
@@ -25,6 +42,22 @@ def app(
     art: Annotated[
         bool, typer.Option(help="Whether to show the winner with fancy ASCII art")
     ] = True,
+    font: Annotated[
+        str,
+        typer.Option(
+            help="The ASCII art font to show the winner with, use --list-fonts to see them all",
+            callback=validate_font,
+        ),
+    ] = DEFAULT_FONT,
+    _list_fonts: Annotated[
+        bool,
+        typer.Option(
+            "--list-fonts",
+            help="List the available ASCII art fonts and exit",
+            callback=list_fonts,
+            is_eager=True,
+        ),
+    ] = False,
     recurse: Annotated[
         bool,
         typer.Option(
@@ -98,7 +131,7 @@ def app(
             )
         winners = rng.sample(candidates, k=min(count, len(candidates)))
         for winner in winners:
-            print_winner(winner, art)
+            print_winner(winner, art, font)
         raise typer.Exit(0)
     print("lucky could not find a valid lucky file :downcast_face_with_sweat:")
     raise typer.Exit(1)
@@ -125,9 +158,9 @@ def adjust_candidates(
     return [c for c in candidates + added if c not in excluded]
 
 
-def print_winner(winner: str, art: bool):
+def print_winner(winner: str, art: bool, font: str):
     """Print the winner, artsy if asked."""
-    tprint(winner) if art else print(winner)
+    tprint(winner, font=font) if art else print(winner)
 
 
 def singleton[T](x: T) -> Generator[T]:
