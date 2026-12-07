@@ -1,4 +1,7 @@
 import random
+import shutil
+import sys
+import time
 from collections.abc import Generator
 from pathlib import Path
 from typing import Annotated
@@ -9,6 +12,16 @@ from rich import print
 
 DEFAULT_LUCKY_FILE = Path(".lucky")
 VERSION = "0.2.0"
+
+# Slot-machine reel: 26 frames slowing from 30 ms to about 190 ms, roughly 2.7 s in all.
+REEL_HEIGHT = 5
+REEL_STEPS = 25
+REEL_FIRST_DELAY = 0.03
+REEL_SLOWDOWN = 1.08
+REEL_FINAL_PAUSE = 0.5
+
+HIDE_CURSOR, SHOW_CURSOR = "\033[?25l", "\033[?25h"
+DIM, BOLD_GREEN, YELLOW, RESET = "\033[2m", "\033[1;32m", "\033[33m", "\033[0m"
 
 
 def version_callback(value: bool):
@@ -76,6 +89,12 @@ def app(
             help="Seed the random selection for reproducible results",
         ),
     ] = None,
+    spin: Annotated[
+        bool,
+        typer.Option(
+            help="Whether to build suspense by spinning through the candidates first, only in a terminal"
+        ),
+    ] = True,
 ):
     rng = random.Random(seed)
     paths = search_paths(file) if recurse else singleton(file)
@@ -97,7 +116,10 @@ def app(
                 f"selecting all of them instead of {count}"
             )
         winners = rng.sample(candidates, k=min(count, len(candidates)))
+        spinning = spin and sys.stdout.isatty() and len(set(candidates)) > 1
         for winner in winners:
+            if spinning:
+                spin_through(candidates, winner)
             print_winner(winner, art)
         raise typer.Exit(0)
     print("lucky could not find a valid lucky file :downcast_face_with_sweat:")
@@ -123,6 +145,53 @@ def adjust_candidates(
     excluded = {name.strip() for name in remove}
     added = [name.strip() for name in add]
     return [c for c in candidates + added if c not in excluded]
+
+
+def spin_through(candidates: list[str], winner: str):
+    """Spin a slot-machine reel through the candidates until it lands on the winner."""
+    reel = list(dict.fromkeys(candidates))
+    random.shuffle(reel)
+    stop = reel.index(winner)
+    max_width = shutil.get_terminal_size().columns - 8
+    width = max(5, min(max(map(len, reel)) + 4, max_width))
+    out = sys.stdout
+    drawn = False
+    out.write(HIDE_CURSOR)
+    try:
+        delay = REEL_FIRST_DELAY
+        for step in range(REEL_STEPS, -1, -1):
+            if drawn:
+                out.write(f"\033[{REEL_HEIGHT}F")
+            out.write(render_reel(reel, (stop - step) % len(reel), width))
+            out.flush()
+            drawn = True
+            time.sleep(delay)
+            delay *= REEL_SLOWDOWN
+        time.sleep(REEL_FINAL_PAUSE)
+    finally:
+        if drawn:
+            out.write(f"\033[{REEL_HEIGHT}F\033[J")
+        out.write(SHOW_CURSOR)
+        out.flush()
+
+
+def render_reel(reel: list[str], centre: int, width: int) -> str:
+    """Draw the reel with the centre candidate highlighted between its neighbours."""
+
+    def cell(index: int, style: str) -> str:
+        name = reel[index % len(reel)]
+        if len(name) > width:
+            name = name[: width - 1] + "…"
+        return f"{style}{name.center(width)}{RESET}"
+
+    lines = [
+        f"  ╭{'─' * width}╮",
+        f"  │{cell(centre - 1, DIM)}│",
+        f"{YELLOW}▶{RESET} │{cell(centre, BOLD_GREEN)}│ {YELLOW}◀{RESET}",
+        f"  │{cell(centre + 1, DIM)}│",
+        f"  ╰{'─' * width}╯",
+    ]
+    return "".join(f"{line}\033[K\n" for line in lines)
 
 
 def print_winner(winner: str, art: bool):
